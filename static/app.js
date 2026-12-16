@@ -28,7 +28,6 @@ const visualizerPanel = document.getElementById("visualizerPanel");
 const toggleVisualizerBtn = document.getElementById("toggleVisualizerBtn");
 const stackVisualizer = document.getElementById("stackVisualizer");
 const azGridVisualizer = document.getElementById("azGridVisualizer");
-const azBucketsDetail = document.getElementById("azBucketsDetail");
 const graphVisualizer = document.getElementById("graphVisualizer");
 
 const gridViewBtn = document.getElementById("gridViewBtn");
@@ -147,8 +146,8 @@ function renderItems(items) {
     const zipActionBtn = isZip
       ? `<button class="icon-btn unzip-btn" title="Extract (Unzip)">📦</button>`
       : item.type !== "shortcut"
-      ? `<button class="icon-btn zip-btn" title="Compress to .zip">🗜️</button>`
-      : "";
+        ? `<button class="icon-btn zip-btn" title="Compress to .zip">🗜️</button>`
+        : "";
     const downloadBtn =
       item.type !== "shortcut"
         ? `<button class="icon-btn dl-btn" title="Download">⬇</button>`
@@ -242,7 +241,6 @@ function renderVisualizer(viz) {
   // 2. A-Z Lookup Array
   const az = viz.az_index || [];
   azGridVisualizer.innerHTML = "";
-  azBucketsDetail.innerHTML = "";
 
   az.forEach((slot) => {
     const cell = document.createElement("div");
@@ -253,19 +251,7 @@ function renderVisualizer(viz) {
       <span class="az-cell-count">${slot.count > 0 ? slot.count : "·"}</span>
     `;
     azGridVisualizer.appendChild(cell);
-
-    if (slot.count > 0) {
-      const row = document.createElement("div");
-      row.className = "az-bucket-row";
-      const names = slot.nodes.map((n) => `${getIcon(n.type)} ${escapeHtml(n.name)}`).join(" → ");
-      row.innerHTML = `<span class="az-bucket-key">[${slot.index}:${slot.letter}]</span> ${names} → null`;
-      azBucketsDetail.appendChild(row);
-    }
   });
-
-  if (azBucketsDetail.children.length === 0) {
-    azBucketsDetail.innerHTML = `<div class="muted" style="font-size:0.76rem;">All 26 buckets are None.</div>`;
-  }
 
   // 3. Graph Connections (Shortcuts)
   const shortcuts = viz.shortcuts || [];
