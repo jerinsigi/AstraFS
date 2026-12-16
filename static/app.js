@@ -3,6 +3,8 @@
 const state = {
   data: null,
   viewMode: "grid",
+  selected: new Set(),
+  pendingZipNames: [],
 };
 
 // DOM Elements
@@ -31,6 +33,10 @@ const graphVisualizer = document.getElementById("graphVisualizer");
 
 const gridViewBtn = document.getElementById("gridViewBtn");
 const listViewBtn = document.getElementById("listViewBtn");
+
+const selectAllCheckbox = document.getElementById("selectAllCheckbox");
+const bulkBar = document.getElementById("bulkBar");
+const bulkCountEl = document.getElementById("bulkCount");
 
 const toastEl = document.getElementById("toast");
 let toastTimer = null;
@@ -86,6 +92,8 @@ async function loadState() {
 
 function renderState(data) {
   state.data = data;
+  state.selected.clear();
+  updateBulkBar();
   currentPathEl.textContent = data.path;
   diskPathEl.textContent = data.cwd_fs_path || data.root_dir || "";
   backBtn.disabled = data.at_root;
@@ -93,6 +101,14 @@ function renderState(data) {
 
   renderItems(data.items || []);
   renderVisualizer(data.visualizer || {});
+}
+
+function updateBulkBar() {
+  const count = state.selected.size;
+  bulkCountEl.textContent = `${count} selected`;
+  bulkBar.classList.toggle("hidden", count === 0);
+  const items = (state.data && state.data.items) || [];
+  selectAllCheckbox.checked = items.length > 0 && count === items.length;
 }
 
 function getIcon(type) {
@@ -124,21 +140,81 @@ function renderItems(items) {
       subtitle = `→ ${item.target_path || item.target_name}`;
       subClass += " shortcut-target";
     } else {
-      subtitle = `${item.size ?? 0} bytes`;
+      subtitle = formatBytes(item.size ?? 0);
     }
+
+    const isZip = item.type === "file" && item.name.toLowerCase().endsWith(".zip");
+    const zipActionBtn = isZip
+      ? `<button class="icon-btn unzip-btn" title="Extract (Unzip)">📦</button>`
+      : item.type !== "shortcut"
+      ? `<button class="icon-btn zip-btn" title="Compress to .zip">🗜️</button>`
+      : "";
+    const downloadBtn =
+      item.type !== "shortcut"
+        ? `<button class="icon-btn dl-btn" title="Download">⬇</button>`
+        : "";
 
     card.innerHTML = `
       <div class="fs-card-left">
+        <input type="checkbox" class="item-checkbox" ${state.selected.has(item.name) ? "checked" : ""} />
         <span class="fs-icon">${getIcon(item.type)}</span>
         <div class="fs-meta">
           <div class="fs-name" title="${escapeHtml(item.name)}">${escapeHtml(item.name)}</div>
           <div class="${subClass}">${escapeHtml(subtitle)}</div>
         </div>
       </div>
-      <button class="btn btn-danger rm-btn" title="Delete (rm)">rm</button>
+      <div class="fs-actions">
+        ${downloadBtn}
+        ${zipActionBtn}
+        <button class="icon-btn rename-btn" title="Rename">✏️</button>
+        <button class="icon-btn transfer-btn" title="Copy / Move">📋</button>
+        <button class="icon-btn danger rm-btn" title="Delete (rm)">🗑️</button>
+      </div>
     `;
 
     card.addEventListener("click", () => handleItemClick(item));
+    const checkbox = card.querySelector(".item-checkbox");
+    checkbox.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (checkbox.checked) state.selected.add(item.name);
+      else state.selected.delete(item.name);
+      updateBulkBar();
+    });
+
+    const dlBtn = card.querySelector(".dl-btn");
+    if (dlBtn) {
+      dlBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        window.location.href = `/api/download?name=${encodeURIComponent(item.name)}`;
+      });
+    }
+
+    const zipBtn = card.querySelector(".zip-btn");
+    if (zipBtn) {
+      zipBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        openZipModal([item.name]);
+      });
+    }
+
+    const unzipBtn = card.querySelector(".unzip-btn");
+    if (unzipBtn) {
+      unzipBtn.addEventListener("click", async (e) => {
+        e.stopPropagation();
+        await handleUnzip(item.name);
+      });
+    }
+
+    card.querySelector(".rename-btn").addEventListener("click", (e) => {
+      e.stopPropagation();
+      openRenameModal(item.name);
+    });
+
+    card.querySelector(".transfer-btn").addEventListener("click", (e) => {
+      e.stopPropagation();
+      openTransferModal(item.name);
+    });
+
     card.querySelector(".rm-btn").addEventListener("click", (e) => {
       e.stopPropagation();
       handleDelete(item.name);
@@ -460,6 +536,167 @@ function clearSearch() {
 }
 clearSearchBtn.addEventListener("click", clearSearch);
 closeSearchResults.addEventListener("click", clearSearch);
+
+function formatBytes(bytes) {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+// Bulk Selection & Actions
+selectAllCheckbox.addEventListener("change", () => {
+  const items = (state.data && state.data.items) || [];
+  state.selected.clear();
+  if (selectAllCheckbox.checked) {
+    items.forEach((i) => state.selected.add(i.name));
+  }
+  renderItems(items);
+  updateBulkBar();
+});
+
+document.getElementById("bulkClearBtn").addEventListener("click", () => {
+  state.selected.clear();
+  renderItems((state.data && state.data.items) || []);
+  updateBulkBar();
+});
+
+document.getElementById("bulkZipBtn").addEventListener("click", () => {
+  if (state.selected.size === 0) return;
+  openZipModal(Array.from(state.selected));
+});
+
+document.getElementById("bulkDeleteBtn").addEventListener("click", async () => {
+  const names = Array.from(state.selected);
+  if (names.length === 0) return;
+  if (!confirm(`Permanently delete ${names.length} selected item(s) from your computer?`)) return;
+  try {
+    const data = await apiRequest("/api/rm-bulk", {
+      method: "POST",
+      body: JSON.stringify({ names }),
+    });
+    renderState(data);
+    showToast(`Deleted ${names.length} item(s)`);
+  } catch (err) {
+    showToast(err.message, "error");
+  }
+});
+
+// Upload
+const uploadInput = document.getElementById("uploadInput");
+document.getElementById("uploadBtn").addEventListener("click", () => uploadInput.click());
+uploadInput.addEventListener("change", async () => {
+  if (!uploadInput.files.length) return;
+  const formData = new FormData();
+  Array.from(uploadInput.files).forEach((f) => formData.append("files", f));
+  try {
+    const res = await fetch("/api/upload", { method: "POST", body: formData });
+    const data = await res.json();
+    if (!res.ok || !data.ok) throw new Error(data.error || "Upload failed");
+    renderState(data);
+    showToast(`Uploaded ${data.uploaded.length} file(s)`);
+  } catch (err) {
+    showToast(err.message, "error");
+  } finally {
+    uploadInput.value = "";
+  }
+});
+
+// Rename
+function openRenameModal(name) {
+  document.getElementById("renameOldName").value = name;
+  document.getElementById("renameNewInput").value = name;
+  openModal("renameModal");
+  document.getElementById("renameNewInput").focus();
+}
+
+document.getElementById("renameForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const old_name = document.getElementById("renameOldName").value;
+  const new_name = document.getElementById("renameNewInput").value.trim();
+  try {
+    const data = await apiRequest("/api/rename", {
+      method: "POST",
+      body: JSON.stringify({ old_name, new_name }),
+    });
+    closeModal("renameModal");
+    renderState(data);
+    showToast(`Renamed '${old_name}' → '${new_name}'`);
+  } catch (err) {
+    showToast(err.message, "error");
+  }
+});
+
+// Copy / Move
+function openTransferModal(name) {
+  document.getElementById("transferTitle").textContent = `Copy / Move '${name}'`;
+  document.getElementById("transferItemName").value = name;
+  const select = document.getElementById("transferTargetSelect");
+  select.innerHTML = "";
+  const folders = (state.data && state.data.folders) || [];
+  folders.forEach((f) => {
+    const opt = document.createElement("option");
+    opt.value = f.id;
+    opt.textContent = `${f.path} (id:${f.id})`;
+    select.appendChild(opt);
+  });
+  openModal("transferModal");
+}
+
+document.getElementById("transferForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const name = document.getElementById("transferItemName").value;
+  const action = document.getElementById("transferActionSelect").value;
+  const target = document.getElementById("transferTargetSelect").value;
+  try {
+    const data = await apiRequest(`/api/${action}`, {
+      method: "POST",
+      body: JSON.stringify({ name, target }),
+    });
+    closeModal("transferModal");
+    renderState(data);
+    showToast(`${action === "move" ? "Moved" : "Copied"} '${name}'`);
+  } catch (err) {
+    showToast(err.message, "error");
+  }
+});
+
+// Zip & Unzip
+function openZipModal(names) {
+  state.pendingZipNames = names;
+  const defaultName = names.length === 1 ? `${names[0]}.zip` : "archive.zip";
+  document.getElementById("zipArchiveInput").value = defaultName;
+  openModal("zipModal");
+  document.getElementById("zipArchiveInput").focus();
+}
+
+document.getElementById("zipForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const archive_name = document.getElementById("zipArchiveInput").value.trim();
+  try {
+    const data = await apiRequest("/api/zip", {
+      method: "POST",
+      body: JSON.stringify({ names: state.pendingZipNames, archive_name }),
+    });
+    closeModal("zipModal");
+    renderState(data);
+    showToast(`Created '${data.created.name}'`);
+  } catch (err) {
+    showToast(err.message, "error");
+  }
+});
+
+async function handleUnzip(name) {
+  try {
+    const data = await apiRequest("/api/unzip", {
+      method: "POST",
+      body: JSON.stringify({ name }),
+    });
+    renderState(data);
+    showToast(`Extracted '${name}' → '${data.extracted_to}/'`);
+  } catch (err) {
+    showToast(err.message, "error");
+  }
+}
 
 function escapeHtml(str) {
   return String(str)

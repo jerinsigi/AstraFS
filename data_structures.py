@@ -15,6 +15,7 @@ from dataclasses import dataclass
 import json
 import os
 import shutil
+import zipfile
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 
@@ -829,6 +830,185 @@ class LocalFileSystem:
         visited_delete: Set[int] = set()
         self._delete_subtree(target, visited_delete)
         return removed_info
+
+    def bulk_rm(self, names: List[str]) -> List[Dict[str, Any]]:
+        """Delete multiple items from the current directory."""
+        removed: List[Dict[str, Any]] = []
+        for name in names:
+            removed.append(self.rm(name))
+        return removed
+
+    def rename(self, old_name: str, new_name: str) -> Dict[str, Any]:
+        """Rename a file, folder, or shortcut on disk and update data structures."""
+        old_clean = self._validate_name(old_name)
+        new_clean = self._validate_name(new_name)
+        if old_clean == new_clean:
+            raise ValueError("New name is the same as the current name.")
+
+        cwd = self.stack.peek()
+        target = self._find_child(cwd, old_clean)
+        if target is None:
+            raise ValueError(f"Item '{old_clean}' not found in '{self.stack.get_path()}'.")
+        if self._find_child(cwd, new_clean) is not None:
+            raise ValueError(f"Item '{new_clean}' already exists in '{self.stack.get_path()}'.")
+
+        is_vlink = target.node_type == "shortcut" and target.fs_path.endswith(self.VLINK_EXT)
+        new_fs_name = f"{new_clean}{self.VLINK_EXT}" if is_vlink and not new_clean.endswith(self.VLINK_EXT) else new_clean
+        new_fs_path = os.path.join(cwd.fs_path, new_fs_name)
+
+        if os.path.exists(new_fs_path):
+            raise ValueError(f"'{new_fs_name}' already exists on disk.")
+
+        try:
+            os.rename(target.fs_path, new_fs_path)
+        except OSError as exc:
+            raise ValueError(f"Failed to rename on disk: {exc}")
+
+        self.sync_from_disk()
+        return {"old_name": old_clean, "new_name": new_clean}
+
+    def _copy_or_move(self, name: str, target_identifier: Any, move: bool) -> Dict[str, Any]:
+        cleaned = self._validate_name(name)
+        cwd = self.stack.peek()
+        target_item = self._find_child(cwd, cleaned)
+        if target_item is None:
+            raise ValueError(f"Item '{cleaned}' not found in '{self.stack.get_path()}'.")
+
+        dest_folder = self._resolve_folder(target_identifier)
+        if dest_folder is None or dest_folder.node_type != "folder":
+            raise ValueError(f"Destination folder '{target_identifier}' not found.")
+
+        if dest_folder.id == cwd.id:
+            raise ValueError("Destination folder is the same as the current folder.")
+
+        if target_item.node_type == "folder":
+            src_real = os.path.realpath(target_item.fs_path)
+            dst_real = os.path.realpath(dest_folder.fs_path)
+            if dst_real == src_real or dst_real.startswith(src_real + os.sep):
+                raise ValueError("Cannot copy or move a folder into itself or its subfolder.")
+
+        dest_fs_path = os.path.join(dest_folder.fs_path, os.path.basename(target_item.fs_path))
+        if os.path.exists(dest_fs_path):
+            raise ValueError(f"'{os.path.basename(target_item.fs_path)}' already exists in destination.")
+
+        try:
+            if move:
+                shutil.move(target_item.fs_path, dest_fs_path)
+            else:
+                if target_item.node_type == "folder":
+                    shutil.copytree(target_item.fs_path, dest_fs_path, symlinks=True)
+                else:
+                    shutil.copy2(target_item.fs_path, dest_fs_path, follow_symlinks=False)
+        except OSError as exc:
+            action = "move" if move else "copy"
+            raise ValueError(f"Failed to {action} on disk: {exc}")
+
+        self.sync_from_disk()
+        return {"name": cleaned, "destination": dest_folder.fs_path, "action": "move" if move else "copy"}
+
+    def copy(self, name: str, target_identifier: Any) -> Dict[str, Any]:
+        """Copy a file, folder, or shortcut to another folder on disk."""
+        return self._copy_or_move(name, target_identifier, move=False)
+
+    def move(self, name: str, target_identifier: Any) -> Dict[str, Any]:
+        """Move a file, folder, or shortcut to another folder on disk."""
+        return self._copy_or_move(name, target_identifier, move=True)
+
+    def zip_items(self, names: List[str], archive_name: str = "") -> Node:
+        """Compress one or more items in the current folder into a .zip archive on disk."""
+        if not names:
+            raise ValueError("Select at least one item to zip.")
+
+        cwd = self.stack.peek()
+        targets: List[Node] = []
+        for n in names:
+            cleaned = self._validate_name(n)
+            node = self._find_child(cwd, cleaned)
+            if node is None:
+                raise ValueError(f"Item '{cleaned}' not found in '{self.stack.get_path()}'.")
+            targets.append(node)
+
+        raw_archive = (archive_name or "").strip()
+        if not raw_archive:
+            base = targets[0].name if len(targets) == 1 else "archive"
+            raw_archive = f"{base}.zip"
+        clean_archive = self._validate_name(raw_archive)
+        if not clean_archive.lower().endswith(".zip"):
+            clean_archive += ".zip"
+
+        zip_fs_path = os.path.join(cwd.fs_path, clean_archive)
+        if os.path.exists(zip_fs_path):
+            raise ValueError(f"Archive '{clean_archive}' already exists.")
+
+        try:
+            with zipfile.ZipFile(zip_fs_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                for item in targets:
+                    if item.node_type == "folder":
+                        base_dir = os.path.dirname(item.fs_path)
+                        for dirpath, dirnames, filenames in os.walk(item.fs_path, followlinks=False):
+                            # Preserve empty folders too
+                            if not dirnames and not filenames:
+                                rel_dir = os.path.relpath(dirpath, base_dir)
+                                zf.write(dirpath, arcname=rel_dir)
+                            for fname in filenames:
+                                full_path = os.path.join(dirpath, fname)
+                                if os.path.islink(full_path):
+                                    continue
+                                rel_path = os.path.relpath(full_path, base_dir)
+                                zf.write(full_path, arcname=rel_path)
+                    elif os.path.isfile(item.fs_path):
+                        zf.write(item.fs_path, arcname=os.path.basename(item.fs_path))
+        except OSError as exc:
+            if os.path.exists(zip_fs_path):
+                os.remove(zip_fs_path)
+            raise ValueError(f"Failed to create zip archive: {exc}")
+
+        self.sync_from_disk()
+        created = self._find_child(self.stack.peek(), clean_archive)
+        if created is None:
+            raise ValueError("Zip created on disk but failed to index.")
+        return created
+
+    def unzip_file(self, name: str, dest_folder_name: str = "") -> Dict[str, Any]:
+        """Extract a .zip archive in the current folder into a subfolder safely."""
+        cleaned = self._validate_name(name)
+        cwd = self.stack.peek()
+        target = self._find_child(cwd, cleaned)
+        if target is None or target.node_type != "file":
+            raise ValueError(f"Zip file '{cleaned}' not found.")
+        if not zipfile.is_zipfile(target.fs_path):
+            raise ValueError(f"'{cleaned}' is not a valid zip archive.")
+
+        folder_name = (dest_folder_name or "").strip()
+        if not folder_name:
+            folder_name = cleaned[:-4] if cleaned.lower().endswith(".zip") else f"{cleaned}_extracted"
+        folder_name = self._validate_name(folder_name)
+
+        dest_dir = os.path.join(cwd.fs_path, folder_name)
+        os.makedirs(dest_dir, exist_ok=True)
+        dest_real = os.path.realpath(dest_dir)
+
+        try:
+            with zipfile.ZipFile(target.fs_path, "r") as zf:
+                for member in zf.infolist():
+                    member_dest = os.path.realpath(os.path.join(dest_real, member.filename))
+                    if os.path.commonpath([dest_real, member_dest]) != dest_real:
+                        raise ValueError(f"Unsafe zip entry detected: {member.filename}")
+                zf.extractall(dest_real)
+        except (OSError, zipfile.BadZipFile) as exc:
+            raise ValueError(f"Failed to extract zip archive: {exc}")
+
+        self.sync_from_disk()
+        return {"archive": cleaned, "extracted_to": folder_name}
+
+    def get_item(self, name: str) -> Node:
+        """Return a child Node in the current directory or raise ValueError."""
+        cleaned = self._validate_name(name)
+        cwd = self.stack.peek()
+        node = self._find_child(cwd, cleaned)
+        if node is None:
+            raise ValueError(f"Item '{cleaned}' not found in '{self.stack.get_path()}'.")
+        return node
 
     def _delete_subtree(self, node: Node, visited: Set[int]) -> None:
         if node.id in visited:

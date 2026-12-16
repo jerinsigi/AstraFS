@@ -34,7 +34,9 @@
         <button id="syncBtn" class="btn btn-ghost" title="Rescan files from disk">↻ Sync</button>
         <button id="newFolderBtn" class="btn btn-primary">+ New Folder</button>
         <button id="newFileBtn" class="btn btn-secondary">+ New File</button>
-        <button id="newShortcutBtn" class="btn btn-accent">+ Create Shortcut</button>
+        <button id="newShortcutBtn" class="btn btn-accent">+ Shortcut</button>
+        <button id="uploadBtn" class="btn btn-secondary" title="Upload files from your computer">⬆ Upload</button>
+        <input type="file" id="uploadInput" multiple class="hidden" />
         <button id="toggleVisualizerBtn" class="btn btn-ghost" title="Toggle DS Visualizer">
           DS Panel ▸
         </button>
@@ -77,8 +79,24 @@
 
         <!-- Current Folder Items (from SinglyLinkedList) -->
         <div class="section-header">
-          <span>Directory Contents <small class="muted">(SinglyLinkedList)</small></span>
+          <div style="display:flex;align-items:center;gap:10px;">
+            <label class="select-all-label" title="Select all items">
+              <input type="checkbox" id="selectAllCheckbox" />
+              <span>Select All</span>
+            </label>
+            <span>Directory Contents <small class="muted">(SinglyLinkedList)</small></span>
+          </div>
           <span id="itemCount" class="badge">0 items</span>
+        </div>
+
+        <!-- Bulk Action Bar -->
+        <div id="bulkBar" class="bulk-bar hidden">
+          <span id="bulkCount">0 selected</span>
+          <div class="bulk-actions">
+            <button id="bulkZipBtn" class="btn btn-secondary btn-sm">🗜️ Zip Selected</button>
+            <button id="bulkDeleteBtn" class="btn btn-danger btn-sm">🗑️ Delete Selected</button>
+            <button id="bulkClearBtn" class="btn btn-ghost btn-sm">Clear</button>
+          </div>
         </div>
 
         <div id="fileGrid" class="file-grid"></div>
@@ -219,6 +237,67 @@
         <div class="modal-actions">
           <button type="button" class="btn btn-ghost modal-close" data-close="viewFileModal">Close</button>
           <button type="submit" class="btn btn-primary">Save Changes</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Rename Item -->
+  <div id="renameModal" class="modal-backdrop hidden">
+    <div class="modal">
+      <div class="modal-header">
+        <h3>Rename Item</h3>
+        <button class="btn btn-ghost btn-sm modal-close" data-close="renameModal">✕</button>
+      </div>
+      <form id="renameForm">
+        <input type="hidden" id="renameOldName" />
+        <label for="renameNewInput">New Name</label>
+        <input type="text" id="renameNewInput" required />
+        <div class="modal-actions">
+          <button type="button" class="btn btn-ghost modal-close" data-close="renameModal">Cancel</button>
+          <button type="submit" class="btn btn-primary">Rename</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Copy / Move Item -->
+  <div id="transferModal" class="modal-backdrop hidden">
+    <div class="modal">
+      <div class="modal-header">
+        <h3 id="transferTitle">Copy / Move Item</h3>
+        <button class="btn btn-ghost btn-sm modal-close" data-close="transferModal">✕</button>
+      </div>
+      <form id="transferForm">
+        <input type="hidden" id="transferItemName" />
+        <label for="transferActionSelect">Operation</label>
+        <select id="transferActionSelect">
+          <option value="copy">Copy to folder</option>
+          <option value="move">Move to folder</option>
+        </select>
+        <label for="transferTargetSelect">Destination Folder</label>
+        <select id="transferTargetSelect" required></select>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-ghost modal-close" data-close="transferModal">Cancel</button>
+          <button type="submit" class="btn btn-primary">Apply</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Zip Items -->
+  <div id="zipModal" class="modal-backdrop hidden">
+    <div class="modal">
+      <div class="modal-header">
+        <h3>Create Zip Archive</h3>
+        <button class="btn btn-ghost btn-sm modal-close" data-close="zipModal">✕</button>
+      </div>
+      <form id="zipForm">
+        <label for="zipArchiveInput">Archive Name (.zip)</label>
+        <input type="text" id="zipArchiveInput" placeholder="e.g. backup.zip" required />
+        <div class="modal-actions">
+          <button type="button" class="btn btn-ghost modal-close" data-close="zipModal">Cancel</button>
+          <button type="submit" class="btn btn-primary">Create Zip</button>
         </div>
       </form>
     </div>

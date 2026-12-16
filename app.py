@@ -4,8 +4,11 @@ Operates on real files and directories on the user's computer while
 indexing and navigating them with custom Graph, Linked List, Stack, and A-Z Array structures.
 """
 
+import io
 import os
-from flask import Flask, jsonify, render_template, request
+import zipfile
+from flask import Flask, jsonify, render_template, request, send_file
+from werkzeug.utils import secure_filename
 from data_structures import LocalFileSystem
 
 app = Flask(__name__)
@@ -132,6 +135,131 @@ def api_rm():
         return jsonify({"ok": True, "removed": removed, **fs.get_state()})
     except ValueError as exc:
         return jsonify({"ok": False, "error": str(exc)}), 400
+
+
+@app.route("/api/rm-bulk", methods=["POST"])
+def api_rm_bulk():
+    data = request.get_json(silent=True) or {}
+    names = data.get("names") or []
+    if not isinstance(names, list) or not names:
+        return jsonify({"ok": False, "error": "Provide a non-empty list of names."}), 400
+    try:
+        removed = fs.bulk_rm(names)
+        return jsonify({"ok": True, "removed": removed, **fs.get_state()})
+    except ValueError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
+
+
+@app.route("/api/rename", methods=["POST"])
+def api_rename():
+    data = request.get_json(silent=True) or {}
+    old_name = data.get("old_name", "")
+    new_name = data.get("new_name", "")
+    try:
+        info = fs.rename(old_name, new_name)
+        return jsonify({"ok": True, "renamed": info, **fs.get_state()})
+    except ValueError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
+
+
+@app.route("/api/copy", methods=["POST"])
+def api_copy():
+    data = request.get_json(silent=True) or {}
+    name = data.get("name", "")
+    target = data.get("target") or data.get("target_id") or data.get("target_path")
+    if target is None:
+        return jsonify({"ok": False, "error": "Missing destination folder."}), 400
+    try:
+        info = fs.copy(name, target)
+        return jsonify({"ok": True, **info, **fs.get_state()})
+    except ValueError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
+
+
+@app.route("/api/move", methods=["POST"])
+def api_move():
+    data = request.get_json(silent=True) or {}
+    name = data.get("name", "")
+    target = data.get("target") or data.get("target_id") or data.get("target_path")
+    if target is None:
+        return jsonify({"ok": False, "error": "Missing destination folder."}), 400
+    try:
+        info = fs.move(name, target)
+        return jsonify({"ok": True, **info, **fs.get_state()})
+    except ValueError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
+
+
+@app.route("/api/zip", methods=["POST"])
+def api_zip():
+    data = request.get_json(silent=True) or {}
+    names = data.get("names")
+    if names is None and data.get("name"):
+        names = [data.get("name")]
+    archive_name = data.get("archive_name", "")
+    try:
+        created = fs.zip_items(names or [], archive_name)
+        return jsonify({"ok": True, "created": created.to_dict(), **fs.get_state()}), 201
+    except ValueError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
+
+
+@app.route("/api/unzip", methods=["POST"])
+def api_unzip():
+    data = request.get_json(silent=True) or {}
+    name = data.get("name", "")
+    dest_folder = data.get("dest_folder", "")
+    try:
+        info = fs.unzip_file(name, dest_folder)
+        return jsonify({"ok": True, **info, **fs.get_state()})
+    except ValueError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
+
+
+@app.route("/api/upload", methods=["POST"])
+def api_upload():
+    files = request.files.getlist("files")
+    if not files:
+        return jsonify({"ok": False, "error": "No files uploaded."}), 400
+
+    cwd = fs.stack.peek()
+    saved = []
+    for f in files:
+        filename = secure_filename(f.filename or "")
+        if not filename:
+            continue
+        dest_path = os.path.join(cwd.fs_path, filename)
+        f.save(dest_path)
+        saved.append(filename)
+
+    fs.sync_from_disk()
+    return jsonify({"ok": True, "uploaded": saved, **fs.get_state()}), 201
+
+
+@app.route("/api/download", methods=["GET"])
+def api_download():
+    name = request.args.get("name", "")
+    try:
+        node = fs.get_item(name)
+    except ValueError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 404
+
+    if node.node_type == "file":
+        return send_file(node.fs_path, as_attachment=True, download_name=node.name)
+
+    if node.node_type == "folder":
+        buf = io.BytesIO()
+        base_dir = os.path.dirname(node.fs_path)
+        with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            for dirpath, _, filenames in os.walk(node.fs_path, followlinks=False):
+                for fname in filenames:
+                    full_path = os.path.join(dirpath, fname)
+                    if not os.path.islink(full_path):
+                        zf.write(full_path, arcname=os.path.relpath(full_path, base_dir))
+        buf.seek(0)
+        return send_file(buf, as_attachment=True, download_name=f"{node.name}.zip", mimetype="application/zip")
+
+    return jsonify({"ok": False, "error": "Cannot download a shortcut directly."}), 400
 
 
 if __name__ == "__main__":

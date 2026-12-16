@@ -268,7 +268,7 @@ code {
 /* File Explorer Grid & List */
 .file-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
   gap: 12px;
 }
 
@@ -279,7 +279,8 @@ code {
 
 .fs-card {
   display: flex;
-  align-items: center;
+  flex-direction: column;
+  align-items: stretch;
   justify-content: space-between;
   gap: 10px;
   padding: 12px 14px;
@@ -288,6 +289,11 @@ code {
   border-radius: var(--radius);
   cursor: pointer;
   transition: border-color 0.15s, transform 0.12s, background 0.15s;
+}
+
+.file-grid.list-view .fs-card {
+  flex-direction: row;
+  align-items: center;
 }
 
 .fs-card:hover {
@@ -300,7 +306,15 @@ code {
   display: flex;
   align-items: center;
   gap: 10px;
+  flex: 1;
   min-width: 0;
+}
+
+.file-grid:not(.list-view) .fs-actions {
+  justify-content: flex-end;
+  border-top: 1px solid rgba(48, 54, 61, 0.7);
+  padding-top: 8px;
+  gap: 4px;
 }
 
 .fs-icon {
@@ -309,6 +323,7 @@ code {
 }
 
 .fs-meta {
+  flex: 1;
   min-width: 0;
 }
 
@@ -330,6 +345,71 @@ code {
 
 .fs-sub.shortcut-target {
   color: var(--accent-purple);
+}
+
+.select-all-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.8rem;
+  font-weight: 500;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.bulk-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+  margin-bottom: 12px;
+  background: rgba(88, 166, 255, 0.1);
+  border: 1px solid var(--accent-blue);
+  border-radius: var(--radius);
+  font-size: 0.85rem;
+}
+
+.bulk-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.fs-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.icon-btn {
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--text-muted);
+  border-radius: 5px;
+  padding: 3px 6px;
+  font-size: 0.78rem;
+  cursor: pointer;
+  transition: background 0.12s, color 0.12s;
+}
+
+.icon-btn:hover {
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  border-color: var(--border);
+}
+
+.icon-btn.danger:hover {
+  color: var(--accent-red);
+  background: rgba(248, 81, 73, 0.15);
+  border-color: rgba(248, 81, 73, 0.4);
+}
+
+.item-checkbox {
+  cursor: pointer;
+  accent-color: var(--accent-blue);
+  flex-shrink: 0;
 }
 
 .empty-state {
