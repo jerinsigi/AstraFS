@@ -1,0 +1,23 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Environment variables
+.env
+
+# Default local file manager storage directory
+local_files/
+
+# IDE & OS files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

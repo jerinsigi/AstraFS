@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Virtual File Manager — DS Explorer</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header & Action Bar -->
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-icon">🗂️</span>
+        <div>
+          <h1>Local File Manager</h1>
+          <span class="subtitle">Real Disk Files · Graph · Linked List · Stack · A–Z Array</span>
+        </div>
+      </div>
+
+      <div class="search-box">
+        <input
+          type="text"
+          id="searchInput"
+          placeholder="find <name> (A–Z O(1) lookup + BFS)..."
+          autocomplete="off"
+        />
+        <button id="searchBtn" class="btn btn-secondary" title="Search">Find</button>
+        <button id="clearSearchBtn" class="btn btn-ghost hidden" title="Clear search">✕</button>
+      </div>
+
+      <div class="actions">
+        <button id="mountBtn" class="btn btn-secondary" title="Open any folder on your computer">📂 Open PC Folder</button>
+        <button id="syncBtn" class="btn btn-ghost" title="Rescan files from disk">↻ Sync</button>
+        <button id="newFolderBtn" class="btn btn-primary">+ New Folder</button>
+        <button id="newFileBtn" class="btn btn-secondary">+ New File</button>
+        <button id="newShortcutBtn" class="btn btn-accent">+ Create Shortcut</button>
+        <button id="toggleVisualizerBtn" class="btn btn-ghost" title="Toggle DS Visualizer">
+          DS Panel ▸
+        </button>
+      </div>
+    </header>
+
+    <!-- Navigation & Breadcrumb Bar -->
+    <div class="nav-bar">
+      <div class="nav-controls">
+        <button id="backBtn" class="btn btn-secondary btn-sm" title="cd ..">
+          ← Back (cd ..)
+        </button>
+        <button id="rootBtn" class="btn btn-ghost btn-sm" title="cd /">
+          / Root
+        </button>
+      </div>
+      <div class="breadcrumb" id="breadcrumb">
+        <span class="path-label">pwd:</span>
+        <code id="currentPath">/</code>
+        <span class="path-label" style="margin-left: 8px;">disk:</span>
+        <code id="diskPath" class="muted"></code>
+      </div>
+      <div class="view-toggle">
+        <button id="gridViewBtn" class="btn btn-ghost btn-sm active" title="Grid View">Grid</button>
+        <button id="listViewBtn" class="btn btn-ghost btn-sm" title="List View">List</button>
+      </div>
+    </div>
+
+    <!-- Main Workspace: Explorer + Right Visualizer Sidebar -->
+    <div class="workspace">
+      <main class="explorer-pane">
+        <!-- Search Results Banner -->
+        <section id="searchResultsSection" class="search-results hidden">
+          <div class="search-results-header">
+            <span id="searchMeta">Search results</span>
+            <button id="closeSearchResults" class="btn btn-ghost btn-sm">Close</button>
+          </div>
+          <div id="searchResultsList" class="search-results-list"></div>
+        </section>
+
+        <!-- Current Folder Items (from SinglyLinkedList) -->
+        <div class="section-header">
+          <span>Directory Contents <small class="muted">(SinglyLinkedList)</small></span>
+          <span id="itemCount" class="badge">0 items</span>
+        </div>
+
+        <div id="fileGrid" class="file-grid"></div>
+        <div id="emptyState" class="empty-state hidden">
+          <div class="empty-icon">📭</div>
+          <p>This folder's <code>SinglyLinkedList</code> is empty.</p>
+          <p class="muted">Create a folder, file, or shortcut using the toolbar above.</p>
+        </div>
+      </main>
+
+      <!-- Live Data Structure Visualizer Panel -->
+      <aside id="visualizerPanel" class="visualizer-panel">
+        <div class="viz-header">
+          <h2>Live Data Structures</h2>
+          <span class="live-dot" title="Live synced with backend">● LIVE</span>
+        </div>
+
+        <!-- 1. Navigation Stack -->
+        <section class="viz-card">
+          <div class="viz-card-title">
+            <span>1. Navigation Stack</span>
+            <span class="viz-tag">LIFO</span>
+          </div>
+          <p class="viz-desc">Tracks <code>cd</code> &amp; <code>cd ..</code> frames</p>
+          <div id="stackVisualizer" class="stack-viz"></div>
+        </section>
+
+        <!-- 2. A-Z Lookup Array -->
+        <section class="viz-card">
+          <div class="viz-card-title">
+            <span>2. A–Z Lookup Array</span>
+            <span class="viz-tag">[26]</span>
+          </div>
+          <p class="viz-desc"><code>[None] * 26</code> → Linked List buckets</p>
+          <div id="azGridVisualizer" class="az-grid"></div>
+          <div id="azBucketsDetail" class="az-buckets-detail"></div>
+        </section>
+
+        <!-- 3. Graph Connections (Shortcuts) -->
+        <section class="viz-card">
+          <div class="viz-card-title">
+            <span>3. Graph Connections</span>
+            <span class="viz-tag">Directed</span>
+          </div>
+          <p class="viz-desc">Active shortcut edges (cycle-safe BFS/DFS)</p>
+          <div id="graphVisualizer" class="graph-viz"></div>
+        </section>
+      </aside>
+    </div>
+  </div>
+
+  <!-- Modal: Mount Local Computer Folder -->
+  <div id="mountModal" class="modal-backdrop hidden">
+    <div class="modal">
+      <div class="modal-header">
+        <h3>Open Folder on Your Computer</h3>
+        <button class="btn btn-ghost btn-sm modal-close" data-close="mountModal">✕</button>
+      </div>
+      <form id="mountForm">
+        <label for="mountPathInput">Full Directory Path (Windows / Local)</label>
+        <input type="text" id="mountPathInput" placeholder="e.g. D:\Documents or C:\Users\JERIN\Desktop" required />
+        <div class="modal-actions">
+          <button type="button" class="btn btn-ghost modal-close" data-close="mountModal">Cancel</button>
+          <button type="submit" class="btn btn-primary">Open Folder</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Create Folder -->
+  <div id="folderModal" class="modal-backdrop hidden">
+    <div class="modal">
+      <div class="modal-header">
+        <h3>Create New Folder (<code>mkdir</code>)</h3>
+        <button class="btn btn-ghost btn-sm modal-close" data-close="folderModal">✕</button>
+      </div>
+      <form id="folderForm">
+        <label for="folderNameInput">Folder Name</label>
+        <input type="text" id="folderNameInput" placeholder="e.g. reports" required />
+        <div class="modal-actions">
+          <button type="button" class="btn btn-ghost modal-close" data-close="folderModal">Cancel</button>
+          <button type="submit" class="btn btn-primary">Create Folder</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Create File -->
+  <div id="fileModal" class="modal-backdrop hidden">
+    <div class="modal">
+      <div class="modal-header">
+        <h3>Create New File (<code>touch</code>)</h3>
+        <button class="btn btn-ghost btn-sm modal-close" data-close="fileModal">✕</button>
+      </div>
+      <form id="fileForm">
+        <label for="fileNameInput">File Name</label>
+        <input type="text" id="fileNameInput" placeholder="e.g. summary.txt" required />
+        <label for="fileContentInput">Initial Text Content (optional)</label>
+        <textarea id="fileContentInput" rows="5" placeholder="Write file content here..."></textarea>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-ghost modal-close" data-close="fileModal">Cancel</button>
+          <button type="submit" class="btn btn-primary">Create File</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Create Shortcut -->
+  <div id="shortcutModal" class="modal-backdrop hidden">
+    <div class="modal">
+      <div class="modal-header">
+        <h3>Create Shortcut (<code>ln</code>)</h3>
+        <button class="btn btn-ghost btn-sm modal-close" data-close="shortcutModal">✕</button>
+      </div>
+      <form id="shortcutForm">
+        <label for="shortcutNameInput">Shortcut Name</label>
+        <input type="text" id="shortcutNameInput" placeholder="e.g. link_to_docs" required />
+        <label for="shortcutTargetSelect">Target Folder (Graph Vertex)</label>
+        <select id="shortcutTargetSelect" required></select>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-ghost modal-close" data-close="shortcutModal">Cancel</button>
+          <button type="submit" class="btn btn-accent">Create Shortcut</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: View / Edit File -->
+  <div id="viewFileModal" class="modal-backdrop hidden">
+    <div class="modal modal-lg">
+      <div class="modal-header">
+        <h3 id="viewFileTitle">File</h3>
+        <button class="btn btn-ghost btn-sm modal-close" data-close="viewFileModal">✕</button>
+      </div>
+      <form id="editFileForm">
+        <input type="hidden" id="editFileName" />
+        <textarea id="editFileContent" rows="10"></textarea>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-ghost modal-close" data-close="viewFileModal">Close</button>
+          <button type="submit" class="btn btn-primary">Save Changes</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Toast Notification -->
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="{{ url_for('static', filename='app.js') }}"></script>
+</body>
+</html>
