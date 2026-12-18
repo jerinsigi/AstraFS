@@ -656,15 +656,60 @@ class LocalFileSystem:
         if target is None or target.node_type != "file":
             raise ValueError(f"File '{name}' not found in '{self.stack.get_path()}'.")
         try:
-            with open(target.fs_path, "r", encoding="utf-8") as f:
-                content = f.read()
-            return {"name": target.name, "fs_path": target.fs_path, "content": content, "is_binary": False}
-        except UnicodeDecodeError:
+            with open(target.fs_path, "rb") as f:
+                raw_content = f.read()
+
+            if raw_content.startswith((b"\xff\xfe", b"\xfe\xff")):
+                try:
+                    content = raw_content.decode("utf-16")
+                    is_binary = False
+                except UnicodeDecodeError:
+                    is_binary = True
+            else:
+                control_bytes = bytes(
+                    [byte for byte in range(32) if byte not in (9, 10, 12, 13)] + [127]
+                )
+                control_count = len(raw_content) - len(
+                    raw_content.translate(None, control_bytes)
+                )
+                is_binary = (
+                    b"\x00" in raw_content
+                    or (bool(raw_content) and control_count / len(raw_content) > 0.05)
+                )
+
+                if not is_binary:
+                    try:
+                        content = raw_content.decode("utf-8-sig")
+                    except UnicodeDecodeError:
+                        try:
+                            content = raw_content.decode("cp1252")
+                        except UnicodeDecodeError:
+                            is_binary = True
+
+            if is_binary:
+                preview_size = 16 * 1024
+                preview = raw_content[:preview_size]
+                rows = []
+                for offset in range(0, len(preview), 16):
+                    chunk = preview[offset:offset + 16]
+                    hex_bytes = " ".join(f"{byte:02X}" for byte in chunk)
+                    ascii_bytes = "".join(
+                        chr(byte) if 32 <= byte <= 126 else "." for byte in chunk
+                    )
+                    rows.append(f"{offset:08X}  {hex_bytes:<47}  |{ascii_bytes}|")
+
+                content = "Binary file preview (hex / ASCII):\n" + "\n".join(rows)
+                if len(raw_content) > preview_size:
+                    content += (
+                        f"\n\nPreview truncated: showing {preview_size} of "
+                        f"{len(raw_content)} bytes."
+                    )
+
             return {
                 "name": target.name,
                 "fs_path": target.fs_path,
-                "content": "[Binary file — text editing disabled]",
-                "is_binary": True,
+                "content": content,
+                "is_binary": is_binary,
             }
         except OSError as exc:
             raise ValueError(f"Unable to read file: {exc}")

@@ -171,7 +171,15 @@ function renderItems(items) {
       </div>
     `;
 
-    card.addEventListener("click", () => handleItemClick(item));
+    card.title = item.type === "file" ? "Double-click to view" : "Click to open";
+    card.addEventListener("click", () => {
+      if (item.type !== "file") handleItemClick(item);
+    });
+    card.addEventListener("dblclick", (e) => {
+      if (item.type === "file" && !e.target.closest(".fs-actions, .item-checkbox")) {
+        handleItemClick(item);
+      }
+    });
     const checkbox = card.querySelector(".item-checkbox");
     checkbox.addEventListener("click", (e) => {
       e.stopPropagation();
