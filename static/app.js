@@ -66,17 +66,27 @@ function openModal(id) {
 }
 
 function closeModal(id) {
-  document.getElementById(id).classList.add("hidden");
+  const modal = document.getElementById(id);
+  modal.classList.add("hidden");
+  if (id === "viewFileModal") {
+    const previewContainer = document.getElementById("filePreviewContainer");
+    if (previewContainer) previewContainer.innerHTML = "";
+  }
 }
 
-// Close buttons & backdrop click
+// Close buttons, backdrop click & Escape key
 document.querySelectorAll(".modal-close").forEach((btn) => {
   btn.addEventListener("click", () => closeModal(btn.dataset.close));
 });
 document.querySelectorAll(".modal-backdrop").forEach((backdrop) => {
   backdrop.addEventListener("click", (e) => {
-    if (e.target === backdrop) backdrop.classList.add("hidden");
+    if (e.target === backdrop) closeModal(backdrop.id);
   });
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") {
+    document.querySelectorAll(".modal-backdrop:not(.hidden)").forEach((m) => closeModal(m.id));
+  }
 });
 
 // Load & Render State
@@ -110,9 +120,23 @@ function updateBulkBar() {
   selectAllCheckbox.checked = items.length > 0 && count === items.length;
 }
 
-function getIcon(type) {
+function getFileExtension(name) {
+  const idx = String(name || "").lastIndexOf(".");
+  return idx >= 0 ? name.slice(idx).toLowerCase() : "";
+}
+
+function getIcon(type, name = "") {
   if (type === "folder") return "📁";
   if (type === "shortcut") return "🔗";
+  const ext = getFileExtension(name);
+  if (ext === ".pdf") return "📕";
+  if (ext === ".pptx" || ext === ".ppt") return "📊";
+  if (ext === ".docx" || ext === ".doc") return "📝";
+  if (ext === ".xlsx" || ext === ".xls" || ext === ".csv") return "📈";
+  if ([".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".bmp", ".ico", ".avif"].includes(ext)) return "🖼️";
+  if ([".mp4", ".webm", ".ogv", ".mov", ".m4v", ".avi", ".mkv"].includes(ext)) return "🎬";
+  if ([".mp3", ".wav", ".ogg", ".m4a", ".flac", ".aac"].includes(ext)) return "🎵";
+  if ([".zip", ".rar", ".7z", ".tar", ".gz"].includes(ext)) return "📦";
   return "📄";
 }
 
@@ -156,7 +180,7 @@ function renderItems(items) {
     card.innerHTML = `
       <div class="fs-card-left">
         <input type="checkbox" class="item-checkbox" ${state.selected.has(item.name) ? "checked" : ""} />
-        <span class="fs-icon">${getIcon(item.type)}</span>
+        <span class="fs-icon">${getIcon(item.type, item.name)}</span>
         <div class="fs-meta">
           <div class="fs-name" title="${escapeHtml(item.name)}">${escapeHtml(item.name)}</div>
           <div class="${subClass}">${escapeHtml(subtitle)}</div>
@@ -280,24 +304,335 @@ function renderVisualizer(viz) {
   }
 }
 
+const IMAGE_EXTS = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".bmp", ".ico", ".avif"]);
+const VIDEO_EXTS = new Set([".mp4", ".webm", ".ogv", ".mov", ".m4v"]);
+const AUDIO_EXTS = new Set([".mp3", ".wav", ".ogg", ".m4a", ".flac", ".aac"]);
+const OFFICE_PREVIEW_EXTS = new Set([".pptx", ".docx", ".xlsx", ".zip"]);
+
+async function openExternalFile(name) {
+  try {
+    const res = await apiRequest("/api/open", {
+      method: "POST",
+      body: JSON.stringify({ name }),
+    });
+    showToast(`Opened '${res.opened}' with default application`);
+  } catch (err) {
+    showToast(err.message, "error");
+  }
+}
+
+function renderHtmlTable(rows, firstRowHeader = false) {
+  if (!rows || rows.length === 0) return "";
+  const bodyRows = firstRowHeader ? rows.slice(1) : rows;
+  const headerHtml = firstRowHeader
+    ? `<thead><tr>${rows[0].map((c) => `<th>${escapeHtml(c)}</th>`).join("")}</tr></thead>`
+    : "";
+  const bodyHtml = bodyRows
+    .map((r) => `<tr>${r.map((c) => `<td>${escapeHtml(c)}</td>`).join("")}</tr>`)
+    .join("");
+  return `<div class="preview-table-wrap"><table class="preview-table">${headerHtml}<tbody>${bodyHtml}</tbody></table></div>`;
+}
+
+function renderPptxPreview(previewContainer, data, fileName) {
+  const slides = data.slides || [];
+  if (slides.length === 0) {
+    previewContainer.innerHTML = `<div class="preview-fallback-card"><div class="preview-file-icon">📊</div><div class="preview-file-name">No slides found in ${escapeHtml(fileName)}</div></div>`;
+    return;
+  }
+
+  const slidesHtml = slides
+    .map((slide) => {
+      const titleHtml = slide.title
+        ? `<h4 class="pptx-slide-title">${escapeHtml(slide.title)}</h4>`
+        : "";
+      const parasHtml = (slide.paragraphs || []).length
+        ? `<ul class="pptx-slide-list">${slide.paragraphs.map((p) => `<li>${escapeHtml(p)}</li>`).join("")}</ul>`
+        : "";
+      const tablesHtml = (slide.tables || []).map((t) => renderHtmlTable(t, true)).join("");
+      const imgsHtml = (slide.images || []).length
+        ? `<div class="pptx-slide-images">${slide.images
+            .map(
+              (img) =>
+                `<img src="/api/file/office-media?name=${encodeURIComponent(fileName)}&part=${encodeURIComponent(img.part)}" alt="${escapeHtml(img.name)}" loading="lazy" />`
+            )
+            .join("")}</div>`
+        : "";
+      const notesHtml = (slide.notes || []).length
+        ? `<div class="pptx-slide-notes"><strong>Speaker Notes:</strong> ${slide.notes.map((n) => escapeHtml(n)).join(" ")}</div>`
+        : "";
+      const emptySlide = !titleHtml && !parasHtml && !tablesHtml && !imgsHtml
+        ? `<p class="muted" style="font-size:0.84rem;">(Visual/shape-only slide — use <strong>Open on PC</strong> to view full PowerPoint graphics)</p>`
+        : "";
+
+      return `
+        <div class="pptx-slide-card">
+          <div class="pptx-slide-header">
+            <span class="badge">Slide ${slide.number} / ${slides.length}</span>
+          </div>
+          ${titleHtml}
+          ${parasHtml}
+          ${tablesHtml}
+          ${imgsHtml}
+          ${emptySlide}
+          ${notesHtml}
+        </div>
+      `;
+    })
+    .join("");
+
+  previewContainer.innerHTML = `
+    <div class="office-scroll-pane">
+      <div class="pptx-deck">${slidesHtml}</div>
+    </div>
+  `;
+}
+
+function renderDocxPreview(previewContainer, data, fileName) {
+  const blocks = data.blocks || [];
+  if (blocks.length === 0) {
+    previewContainer.innerHTML = `<div class="preview-fallback-card"><div class="preview-file-icon">📝</div><div class="preview-file-name">Empty Word document (${escapeHtml(fileName)})</div></div>`;
+    return;
+  }
+
+  const blocksHtml = blocks
+    .map((b) => {
+      if (b.kind === "heading") {
+        const tag = `h${Math.min(Math.max(b.level || 2, 1), 4)}`;
+        return `<${tag} class="docx-heading">${escapeHtml(b.text)}</${tag}>`;
+      }
+      if (b.kind === "list_item") {
+        return `<div class="docx-list-item">• ${escapeHtml(b.text)}</div>`;
+      }
+      if (b.kind === "table") {
+        return renderHtmlTable(b.rows, true);
+      }
+      if (b.kind === "image") {
+        return `<div class="docx-image-wrap"><img src="/api/file/office-media?name=${encodeURIComponent(fileName)}&part=${encodeURIComponent(b.part)}" alt="${escapeHtml(b.name)}" loading="lazy" /></div>`;
+      }
+      return `<p class="docx-paragraph">${escapeHtml(b.text)}</p>`;
+    })
+    .join("");
+
+  previewContainer.innerHTML = `<div class="office-scroll-pane"><div class="docx-document">${blocksHtml}</div></div>`;
+}
+
+function renderXlsxPreview(previewContainer, data) {
+  const sheets = data.sheets || [];
+  if (sheets.length === 0) {
+    previewContainer.innerHTML = `<div class="preview-fallback-card"><div class="preview-file-icon">📈</div><div class="preview-file-name">No worksheets found</div></div>`;
+    return;
+  }
+
+  previewContainer.innerHTML = `
+    <div class="xlsx-tabs" id="xlsxTabs"></div>
+    <div class="office-scroll-pane" id="xlsxSheetBody"></div>
+  `;
+
+  const tabsEl = document.getElementById("xlsxTabs");
+  const bodyEl = document.getElementById("xlsxSheetBody");
+
+  function showSheet(idx) {
+    const sh = sheets[idx];
+    tabsEl.querySelectorAll(".xlsx-tab").forEach((btn, i) => btn.classList.toggle("active", i === idx));
+    const truncNote = sh.truncated
+      ? `<div class="preview-notice" style="margin-bottom:8px;">Showing first ${sh.rows.length} of ${sh.total_rows} rows.</div>`
+      : "";
+    bodyEl.innerHTML = sh.rows.length
+      ? `${truncNote}${renderHtmlTable(sh.rows, true)}`
+      : `<p class="muted">This sheet is empty.</p>`;
+  }
+
+  sheets.forEach((sh, idx) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = `btn btn-sm xlsx-tab${idx === 0 ? " active" : ""}`;
+    btn.textContent = sh.name;
+    btn.addEventListener("click", () => showSheet(idx));
+    tabsEl.appendChild(btn);
+  });
+
+  showSheet(0);
+}
+
+function renderZipPreview(previewContainer, data, fileName) {
+  const entries = data.entries || [];
+  const rows = [
+    ["Path", "Uncompressed", "Compressed"],
+    ...entries.map((e) => [
+      e.filename,
+      e.is_dir ? "Folder" : formatBytes(e.file_size),
+      e.is_dir ? "—" : formatBytes(e.compress_size),
+    ]),
+  ];
+  const truncNote = data.truncated
+    ? `<div class="preview-notice" style="margin-bottom:8px;">Showing first ${entries.length} of ${data.total_entries} entries.</div>`
+    : "";
+
+  previewContainer.innerHTML = `
+    <div class="zip-preview-header">
+      <span>📦 ${data.total_entries} item(s) inside archive</span>
+      <button type="button" class="btn btn-accent btn-sm" id="zipPreviewExtractBtn">📦 Extract (.zip)</button>
+    </div>
+    <div class="office-scroll-pane">
+      ${truncNote}
+      ${renderHtmlTable(rows, true)}
+    </div>
+  `;
+
+  document.getElementById("zipPreviewExtractBtn").addEventListener("click", async () => {
+    closeModal("viewFileModal");
+    await handleUnzip(fileName);
+  });
+}
+
+async function renderBinaryPreview(item, rawUrl, downloadUrl, fileData) {
+  const previewContainer = document.getElementById("filePreviewContainer");
+  const ext = getFileExtension(item.name);
+
+  if (ext === ".pdf") {
+    previewContainer.innerHTML = `
+      <iframe class="preview-frame" src="${rawUrl}" title="${escapeHtml(item.name)}"></iframe>
+      <div class="preview-footer-hint muted">
+        If the PDF doesn't display in your browser, use <strong>New Tab</strong>, <strong>Open on PC</strong>, or <strong>Download</strong> above.
+      </div>
+    `;
+    return;
+  }
+
+  if (IMAGE_EXTS.has(ext)) {
+    previewContainer.innerHTML = `
+      <div class="preview-media-wrap">
+        <img class="preview-image" src="${rawUrl}" alt="${escapeHtml(item.name)}" />
+      </div>
+    `;
+    return;
+  }
+
+  if (VIDEO_EXTS.has(ext)) {
+    previewContainer.innerHTML = `
+      <div class="preview-media-wrap">
+        <video class="preview-video" controls preload="metadata" src="${rawUrl}"></video>
+      </div>
+    `;
+    return;
+  }
+
+  if (AUDIO_EXTS.has(ext)) {
+    previewContainer.innerHTML = `
+      <div class="preview-media-wrap preview-audio-wrap">
+        <div class="preview-file-icon">🎵</div>
+        <div class="preview-file-name">${escapeHtml(item.name)}</div>
+        <audio class="preview-audio" controls preload="metadata" src="${rawUrl}"></audio>
+      </div>
+    `;
+    return;
+  }
+
+  if (OFFICE_PREVIEW_EXTS.has(ext)) {
+    previewContainer.innerHTML = `<div class="preview-fallback-card"><div class="muted">Loading ${escapeHtml(ext.slice(1).toUpperCase())} preview...</div></div>`;
+    try {
+      const previewData = await apiRequest(`/api/file/preview?name=${encodeURIComponent(item.name)}`);
+      if (previewData.preview_type === "pptx") {
+        renderPptxPreview(previewContainer, previewData, item.name);
+        return;
+      }
+      if (previewData.preview_type === "docx") {
+        renderDocxPreview(previewContainer, previewData, item.name);
+        return;
+      }
+      if (previewData.preview_type === "xlsx") {
+        renderXlsxPreview(previewContainer, previewData);
+        return;
+      }
+      if (previewData.preview_type === "zip") {
+        renderZipPreview(previewContainer, previewData, item.name);
+        return;
+      }
+    } catch (err) {
+      // Fall through to action card below if archive parsing fails
+      showToast(err.message, "error");
+    }
+  }
+
+  const hasHex = Boolean(fileData.hex_preview);
+  previewContainer.innerHTML = `
+    <div class="preview-fallback-card">
+      <div class="preview-file-icon">${getIcon("file", item.name)}</div>
+      <div class="preview-file-name">${escapeHtml(item.name)}</div>
+      <div class="muted" style="font-size:0.84rem;">
+        ${escapeHtml(ext ? ext.slice(1).toUpperCase() : "Binary")} file · ${formatBytes(fileData.size ?? item.size ?? 0)}
+      </div>
+      <p class="muted" style="font-size:0.84rem;max-width:440px;">
+        Open this file with its default application on your computer, or open/download it below.
+      </p>
+      <div class="preview-fallback-actions">
+        <button type="button" class="btn btn-primary" id="fallbackOpenPcBtn">🖥️ Open with Default App</button>
+        <a class="btn btn-secondary" href="${rawUrl}" target="_blank" rel="noopener noreferrer">↗ Open in New Tab</a>
+        <a class="btn btn-secondary" href="${downloadUrl}">⬇ Download</a>
+        ${hasHex ? `<button type="button" class="btn btn-ghost" id="toggleHexBtn">Inspect Hex</button>` : ""}
+      </div>
+      ${hasHex ? `<pre id="hexPreviewBox" class="hex-preview hidden">${escapeHtml(fileData.hex_preview)}</pre>` : ""}
+    </div>
+  `;
+
+  document.getElementById("fallbackOpenPcBtn").addEventListener("click", () => openExternalFile(item.name));
+  const toggleHexBtn = document.getElementById("toggleHexBtn");
+  if (toggleHexBtn) {
+    toggleHexBtn.addEventListener("click", () => {
+      const box = document.getElementById("hexPreviewBox");
+      const hidden = box.classList.toggle("hidden");
+      toggleHexBtn.textContent = hidden ? "Inspect Hex" : "Hide Hex";
+    });
+  }
+}
+
 // Interactions
 async function handleItemClick(item) {
   if (item.type === "folder" || item.type === "shortcut") {
     await navigateTo(item.name);
-  } else if (item.type === "file") {
-    try {
-      const fileData = await apiRequest(`/api/file?name=${encodeURIComponent(item.name)}`);
-      document.getElementById("viewFileTitle").textContent = `📄 ${item.name}`;
-      document.getElementById("editFileName").value = item.name;
-      const contentBox = document.getElementById("editFileContent");
-      const saveBtn = document.querySelector("#editFileForm button[type='submit']");
-      contentBox.value = fileData.content || "";
-      contentBox.readOnly = Boolean(fileData.is_binary);
-      saveBtn.disabled = Boolean(fileData.is_binary);
+    return;
+  }
+  if (item.type !== "file") return;
+
+  const rawUrl = `/api/file/raw?name=${encodeURIComponent(item.name)}`;
+  const downloadUrl = `/api/download?name=${encodeURIComponent(item.name)}`;
+
+  try {
+    const fileData = await apiRequest(`/api/file?name=${encodeURIComponent(item.name)}`);
+    document.getElementById("viewFileTitle").textContent = `${getIcon("file", item.name)} ${item.name}`;
+
+    const newTabBtn = document.getElementById("openNewTabBtn");
+    const openExtBtn = document.getElementById("openExternalBtn");
+    const downloadBtn = document.getElementById("downloadModalBtn");
+    newTabBtn.href = rawUrl;
+    downloadBtn.href = downloadUrl;
+    openExtBtn.onclick = () => openExternalFile(item.name);
+
+    const previewContainer = document.getElementById("filePreviewContainer");
+    const editForm = document.getElementById("editFileForm");
+    const contentBox = document.getElementById("editFileContent");
+    const saveBtn = document.querySelector("#editFileForm button[type='submit']");
+    const truncatedNotice = document.getElementById("textTruncatedNotice");
+
+    if (fileData.is_binary) {
+      editForm.classList.add("hidden");
+      previewContainer.classList.remove("hidden");
       openModal("viewFileModal");
-    } catch (err) {
-      showToast(err.message, "error");
+      await renderBinaryPreview(item, rawUrl, downloadUrl, fileData);
+    } else {
+      previewContainer.classList.add("hidden");
+      previewContainer.innerHTML = "";
+      editForm.classList.remove("hidden");
+      document.getElementById("editFileName").value = item.name;
+      contentBox.value = fileData.content || "";
+      const isTruncated = Boolean(fileData.truncated);
+      truncatedNotice.classList.toggle("hidden", !isTruncated);
+      contentBox.readOnly = isTruncated;
+      saveBtn.disabled = isTruncated;
+      openModal("viewFileModal");
     }
+  } catch (err) {
+    showToast(err.message, "error");
   }
 }
 
@@ -506,12 +841,37 @@ async function performSearch() {
       res.results.forEach((item) => {
         const row = document.createElement("div");
         row.className = "search-result-item";
+        row.style.cursor = "pointer";
         row.innerHTML = `
-          <span>${getIcon(item.type)} <strong>${escapeHtml(item.name)}</strong></span>
+          <span>${getIcon(item.type, item.name)} <strong>${escapeHtml(item.name)}</strong></span>
           <code>${escapeHtml(item.path)}</code>
         `;
+        row.addEventListener("click", () => openSearchResult(item));
         searchResultsList.appendChild(row);
       });
+    }
+  } catch (err) {
+    showToast(err.message, "error");
+  }
+}
+
+async function openSearchResult(item) {
+  try {
+    const segments = (item.path || "/").split("/").filter(Boolean);
+    const folderSegments = item.type === "file" ? segments.slice(0, -1) : segments;
+    let stateData = await apiRequest("/api/cd", {
+      method: "POST",
+      body: JSON.stringify({ target: "/" }),
+    });
+    for (const seg of folderSegments) {
+      stateData = await apiRequest("/api/cd", {
+        method: "POST",
+        body: JSON.stringify({ target: seg }),
+      });
+    }
+    renderState(stateData);
+    if (item.type === "file") {
+      await handleItemClick(item);
     }
   } catch (err) {
     showToast(err.message, "error");

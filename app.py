@@ -5,11 +5,15 @@ indexing and navigating them with custom Graph, Linked List, Stack, and A-Z Arra
 """
 
 import io
+import mimetypes
 import os
+import subprocess
+import sys
 import zipfile
 from flask import Flask, jsonify, render_template, request, send_file
 from werkzeug.utils import secure_filename
 from data_structures import LocalFileSystem
+from file_preview import parse_docx, parse_pptx, parse_xlsx, parse_zip, read_office_media
 
 app = Flask(__name__)
 
@@ -80,6 +84,146 @@ def api_read_file():
         return jsonify({"ok": True, **file_info})
     except ValueError as exc:
         return jsonify({"ok": False, "error": str(exc)}), 404
+
+
+MIME_OVERRIDES = {
+    ".pdf": "application/pdf",
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".gif": "image/gif",
+    ".webp": "image/webp",
+    ".svg": "image/svg+xml",
+    ".bmp": "image/bmp",
+    ".ico": "image/x-icon",
+    ".avif": "image/avif",
+    ".mp4": "video/mp4",
+    ".webm": "video/webm",
+    ".ogv": "video/ogg",
+    ".mov": "video/quicktime",
+    ".m4v": "video/mp4",
+    ".mp3": "audio/mpeg",
+    ".wav": "audio/wav",
+    ".ogg": "audio/ogg",
+    ".m4a": "audio/mp4",
+    ".flac": "audio/flac",
+    ".aac": "audio/aac",
+    ".txt": "text/plain; charset=utf-8",
+    ".md": "text/markdown; charset=utf-8",
+    ".csv": "text/csv; charset=utf-8",
+    ".log": "text/plain; charset=utf-8",
+    ".json": "application/json; charset=utf-8",
+    ".xml": "application/xml; charset=utf-8",
+    ".html": "text/html; charset=utf-8",
+    ".htm": "text/html; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".js": "application/javascript; charset=utf-8",
+}
+
+
+def _guess_mimetype(file_path: str) -> str:
+    """Return a reliable MIME type for inline browser preview."""
+    ext = os.path.splitext(file_path)[1].lower()
+    if ext in MIME_OVERRIDES:
+        return MIME_OVERRIDES[ext]
+    guessed, _ = mimetypes.guess_type(file_path)
+    return guessed or "application/octet-stream"
+
+
+@app.route("/api/file/raw", methods=["GET"])
+def api_raw_file():
+    name = request.args.get("name", "")
+    try:
+        node = fs.get_item(name)
+    except ValueError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 404
+
+    if node.node_type != "file":
+        return jsonify({"ok": False, "error": "Only files can be opened inline."}), 400
+    if not os.path.isfile(node.fs_path):
+        return jsonify({"ok": False, "error": f"File '{node.name}' does not exist on disk."}), 404
+
+    return send_file(
+        node.fs_path,
+        mimetype=_guess_mimetype(node.fs_path),
+        as_attachment=False,
+        download_name=node.name,
+        conditional=True,
+    )
+
+
+@app.route("/api/file/preview", methods=["GET"])
+def api_preview_file():
+    name = request.args.get("name", "")
+    try:
+        node = fs.get_item(name)
+    except ValueError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 404
+
+    if node.node_type != "file":
+        return jsonify({"ok": False, "error": "Only files can be previewed."}), 400
+    if not os.path.isfile(node.fs_path):
+        return jsonify({"ok": False, "error": f"File '{node.name}' does not exist on disk."}), 404
+
+    ext = os.path.splitext(node.name)[1].lower()
+    parsers = {
+        ".pptx": parse_pptx,
+        ".docx": parse_docx,
+        ".xlsx": parse_xlsx,
+        ".zip": parse_zip,
+    }
+    parser = parsers.get(ext)
+    if parser is None:
+        return jsonify({"ok": False, "error": f"No structured preview parser for '{ext}'."}), 400
+
+    try:
+        parsed = parser(node.fs_path)
+        return jsonify({"ok": True, "name": node.name, "size": node.size, **parsed})
+    except ValueError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
+
+
+@app.route("/api/file/office-media", methods=["GET"])
+def api_office_media():
+    name = request.args.get("name", "")
+    part = request.args.get("part", "")
+    try:
+        node = fs.get_item(name)
+    except ValueError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 404
+
+    if node.node_type != "file" or not os.path.isfile(node.fs_path):
+        return jsonify({"ok": False, "error": "File not found."}), 404
+
+    try:
+        data, mimetype = read_office_media(node.fs_path, part)
+        return send_file(io.BytesIO(data), mimetype=mimetype, as_attachment=False)
+    except ValueError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
+
+
+@app.route("/api/open", methods=["POST"])
+def api_open_external():
+    data = request.get_json(silent=True) or {}
+    name = data.get("name", "")
+    try:
+        node = fs.get_item(name)
+    except ValueError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 404
+
+    if not os.path.exists(node.fs_path):
+        return jsonify({"ok": False, "error": f"'{node.name}' does not exist on disk."}), 404
+
+    try:
+        if sys.platform == "win32":
+            os.startfile(node.fs_path)
+        elif sys.platform == "darwin":
+            subprocess.Popen(["open", node.fs_path])
+        else:
+            subprocess.Popen(["xdg-open", node.fs_path])
+        return jsonify({"ok": True, "opened": node.name})
+    except OSError as exc:
+        return jsonify({"ok": False, "error": f"Unable to open with default app: {exc}"}), 400
 
 
 @app.route("/api/file", methods=["PUT"])

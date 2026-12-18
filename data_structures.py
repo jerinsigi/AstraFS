@@ -650,15 +650,43 @@ class LocalFileSystem:
         self.index.insert(file_node)
         return file_node
 
+    BINARY_EXTS = {
+        ".pdf", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".ico", ".avif",
+        ".mp4", ".webm", ".ogv", ".mov", ".m4v", ".avi", ".mkv",
+        ".mp3", ".wav", ".ogg", ".m4a", ".flac", ".aac",
+        ".zip", ".rar", ".7z", ".tar", ".gz", ".bz2", ".xz",
+        ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx",
+        ".exe", ".dll", ".so", ".dylib", ".bin", ".pyc", ".class",
+        ".ttf", ".otf", ".woff", ".woff2",
+    }
+    MAX_TEXT_EDIT_BYTES = 2 * 1024 * 1024
+
     def read_file_content(self, name: str) -> Dict[str, Any]:
         cwd = self.stack.peek()
         target = self._find_child(cwd, name)
         if target is None or target.node_type != "file":
             raise ValueError(f"File '{name}' not found in '{self.stack.get_path()}'.")
-        try:
-            with open(target.fs_path, "rb") as f:
-                raw_content = f.read()
+        if not os.path.isfile(target.fs_path):
+            raise ValueError(f"File '{name}' does not exist on disk.")
 
+        ext = os.path.splitext(target.name)[1].lower()
+        try:
+            size = os.path.getsize(target.fs_path)
+            if ext in self.BINARY_EXTS:
+                return {
+                    "name": target.name,
+                    "fs_path": target.fs_path,
+                    "size": size,
+                    "ext": ext,
+                    "content": "",
+                    "is_binary": True,
+                }
+
+            truncated = size > self.MAX_TEXT_EDIT_BYTES
+            with open(target.fs_path, "rb") as f:
+                raw_content = f.read(self.MAX_TEXT_EDIT_BYTES) if truncated else f.read()
+
+            content = ""
             if raw_content.startswith((b"\xff\xfe", b"\xfe\xff")):
                 try:
                     content = raw_content.decode("utf-16")
@@ -678,14 +706,16 @@ class LocalFileSystem:
                 )
 
                 if not is_binary:
-                    try:
-                        content = raw_content.decode("utf-8-sig")
-                    except UnicodeDecodeError:
+                    for encoding in ("utf-8-sig", "cp1252", "latin-1"):
                         try:
-                            content = raw_content.decode("cp1252")
+                            content = raw_content.decode(encoding)
+                            break
                         except UnicodeDecodeError:
-                            is_binary = True
+                            continue
+                    else:
+                        is_binary = True
 
+            hex_preview = ""
             if is_binary:
                 preview_size = 16 * 1024
                 preview = raw_content[:preview_size]
@@ -697,19 +727,20 @@ class LocalFileSystem:
                         chr(byte) if 32 <= byte <= 126 else "." for byte in chunk
                     )
                     rows.append(f"{offset:08X}  {hex_bytes:<47}  |{ascii_bytes}|")
-
-                content = "Binary file preview (hex / ASCII):\n" + "\n".join(rows)
-                if len(raw_content) > preview_size:
-                    content += (
-                        f"\n\nPreview truncated: showing {preview_size} of "
-                        f"{len(raw_content)} bytes."
-                    )
+                hex_preview = "\n".join(rows)
+                if size > preview_size:
+                    hex_preview += f"\n\nPreview truncated: showing {preview_size} of {size} bytes."
+                content = ""
 
             return {
                 "name": target.name,
                 "fs_path": target.fs_path,
+                "size": size,
+                "ext": ext,
                 "content": content,
+                "hex_preview": hex_preview,
                 "is_binary": is_binary,
+                "truncated": truncated if not is_binary else False,
             }
         except OSError as exc:
             raise ValueError(f"Unable to read file: {exc}")

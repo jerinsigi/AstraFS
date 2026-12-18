@@ -223,16 +223,27 @@
     </div>
   </div>
 
-  <!-- Modal: View / Edit File -->
+  <!-- Modal: View / Edit / Preview File -->
   <div id="viewFileModal" class="modal-backdrop hidden">
-    <div class="modal modal-lg">
+    <div class="modal modal-xl">
       <div class="modal-header">
         <h3 id="viewFileTitle">File</h3>
-        <button class="btn btn-ghost btn-sm modal-close" data-close="viewFileModal">✕</button>
+        <div class="modal-header-actions">
+          <a id="openNewTabBtn" class="btn btn-secondary btn-sm" href="#" target="_blank" rel="noopener noreferrer" title="Open in a new browser tab">↗ New Tab</a>
+          <button type="button" id="openExternalBtn" class="btn btn-secondary btn-sm" title="Open with default application on your computer">🖥️ Open on PC</button>
+          <a id="downloadModalBtn" class="btn btn-secondary btn-sm" href="#" title="Download file">⬇ Download</a>
+          <button type="button" class="btn btn-ghost btn-sm modal-close" data-close="viewFileModal">✕</button>
+        </div>
       </div>
+
+      <div id="filePreviewContainer" class="file-preview-container hidden"></div>
+
       <form id="editFileForm">
         <input type="hidden" id="editFileName" />
-        <textarea id="editFileContent" rows="10"></textarea>
+        <div id="textTruncatedNotice" class="preview-notice hidden">
+          Showing the first 2 MB of this file (read-only preview to prevent truncation).
+        </div>
+        <textarea id="editFileContent" rows="14"></textarea>
         <div class="modal-actions">
           <button type="button" class="btn btn-ghost modal-close" data-close="viewFileModal">Close</button>
           <button type="submit" class="btn btn-primary">Save Changes</button>
